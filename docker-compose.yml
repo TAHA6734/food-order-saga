@@ -1,6 +1,11 @@
 # Tüm sistem tek komutla: docker compose up --build
 # Altyapı (postgres, rabbitmq, redis, mailpit) önce sağlıklı olur, servisler sonra başlar.
 
+x-rabbitmq-env: &rabbitmq-env
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Username: ${RABBITMQ_USER}
+  RabbitMq__Password: ${RABBITMQ_PASSWORD}
+
 x-service: &service
   build:
     context: .
@@ -70,6 +75,7 @@ services:
     build: { context: ., args: { PROJECT: Restaurant.Api } }
     environment:
       ConnectionStrings__Default: Host=postgres;Database=restaurant_db;Username=restaurant;Password=${RESTAURANT_DB_PASSWORD}
+      <<: *rabbitmq-env
     ports: ["5001:8080"]
     depends_on:
       <<: *infra
@@ -80,6 +86,7 @@ services:
     build: { context: ., args: { PROJECT: Order.Api } }
     environment:
       ConnectionStrings__Default: Host=postgres;Database=orders_db;Username=orders;Password=${ORDER_DB_PASSWORD}
+      <<: *rabbitmq-env
     ports: ["5002:8080"]
 
   payment-api:

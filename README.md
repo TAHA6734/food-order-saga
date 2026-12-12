@@ -3,7 +3,7 @@
 Olay güdümlü mikroservis mimarisiyle online yemek sipariş sistemi. Öğrenme ve portföy projesi:
 iş mantığı bilerek basit, dağıtık sistem kısımları (RabbitMQ, Saga, Outbox, Redis, YARP) asıl konu.
 
-> Durum: **Aşama 1 – Senkron temel.** Restoran/menü CRUD ve sipariş oluşturma çalışıyor; henüz event yok.
+> Durum: **Aşama 2 – İlk event.** Sipariş `OrderCreated` yayınlıyor; Restaurant stoğu düşüp `ItemsReserved` / `ItemsUnavailable` yayınlıyor.
 
 ## Servisler
 
@@ -52,6 +52,18 @@ $r = Invoke-RestMethod http://localhost:8000/orders -Method Post -ContentType ap
 Invoke-RestMethod "http://localhost:8000/orders/$($r.orderId)"
 ```
 
+## Event akışı (şimdiki hâli)
+
+| Event | Yayınlayan | Dinleyen | Ne olur |
+|---|---|---|---|
+| `OrderCreated` | Order | Restaurant | Stok düşmeyi dener (hepsi ya da hiçbiri) |
+| `ItemsReserved` | Restaurant | – (Aşama 3) | Stok ayrıldı, toplam tutar içinde |
+| `ItemsUnavailable` | Restaurant | – (Aşama 3) | Stok yetersiz, hiçbir stok düşülmedi |
+
+RabbitMQ'da görmek için http://localhost:15672 (kullanıcı/şifre `.env`'de):
+- **Exchanges** sekmesi: `Contracts:OrderCreated`, `Contracts:ItemsReserved`, `Contracts:ItemsUnavailable`
+- **Queues** sekmesi: `order-created` (Restaurant'ın kuyruğu, 1 consumer)
+
 ## Kararlar
 
 - **MassTransit 8.x:** v9 ticari lisanslı. v8 Apache 2.0 kalıyor ama resmi bakımı 2026 sonunda bitiyor.
@@ -61,6 +73,8 @@ Invoke-RestMethod "http://localhost:8000/orders/$($r.orderId)"
   başka servisin DB'sine bağlanmak `CONNECT privilege` hatası verir. Şifre değiştirince: `docker compose down -v`.
 - **Sipariş toplamı Order'da hesaplanmıyor:** fiyatların sahibi Restaurant. Order servisi HTTP ile fiyat soramaz;
   toplam, stok ayrıldığında event ile gelecek (Aşama 2-3). O zamana kadar `totalAmount` boş.
+- **Stok atomik düşer:** `UPDATE ... SET stock = stock - n WHERE stock >= n` tek SQL; aynı anda gelen siparişler
+  stoğu eksiye düşüremez. Tüm satırlar tek transaction'da: biri yetmezse öncekiler de geri alınır.
 - **Migration'lar açılışta uygulanıyor:** tek kopya için yeterli; çok kopyada ayrı bir adım olmalı.
 - **Notification'ın da DB'si var:** MassTransit inbox'ı DB ister; yoksa aynı event iki mail gönderir.
 - **Sipariş durumları:** Pending → ItemsReserved → Confirmed → Preparing → OnTheWay → Delivered / Cancelled

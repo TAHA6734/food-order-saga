@@ -1,4 +1,6 @@
 using System.Net.Mail;
+using Contracts;
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using OrderService.Domain;
 using OrderService.Infrastructure;
@@ -14,7 +16,7 @@ public static class OrderEndpoints
     {
         var orders = app.MapGroup("/orders");
 
-        orders.MapPost("/", async (CreateOrderRequest req, OrderDbContext db) =>
+        orders.MapPost("/", async (CreateOrderRequest req, OrderDbContext db, IPublishEndpoint publish) =>
         {
             if (Validate(req) is { } problem) return problem;
 
@@ -28,6 +30,13 @@ public static class OrderEndpoints
             };
             db.Orders.Add(order);
             await db.SaveChangesAsync();
+
+            // shortcut: save and publish are not atomic; if RabbitMQ is down after SaveChanges the event is lost. Aşama 4 fixes this with the outbox.
+            await publish.Publish(new OrderCreated(
+                order.Id,
+                order.RestaurantId,
+                order.CustomerEmail,
+                order.Lines.Select(l => new OrderedItem(l.MenuItemId, l.Quantity)).ToList()));
 
             // 202: sipariş alındı ama henüz işlenmedi; sonucu GET /orders/{id} ile takip et.
             return Results.Accepted($"/orders/{order.Id}", new { orderId = order.Id });

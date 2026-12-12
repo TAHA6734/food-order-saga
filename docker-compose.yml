@@ -1,0 +1,99 @@
+# Tüm sistem tek komutla: docker compose up --build
+# Altyapı (postgres, rabbitmq, redis, mailpit) önce sağlıklı olur, servisler sonra başlar.
+
+x-service: &service
+  build:
+    context: .
+  restart: unless-stopped
+  healthcheck:
+    # alpine imajında curl yok; busybox wget var
+    test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+  depends_on: &infra
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["1025:1025", "8025:8025"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  restaurant-api:
+    <<: *service
+    build: { context: ., args: { PROJECT: Restaurant.Api } }
+    ports: ["5001:8080"]
+    depends_on:
+      <<: *infra
+      redis: { condition: service_healthy }
+
+  order-api:
+    <<: *service
+    build: { context: ., args: { PROJECT: Order.Api } }
+    ports: ["5002:8080"]
+
+  payment-api:
+    <<: *service
+    build: { context: ., args: { PROJECT: Payment.Api } }
+    ports: ["5003:8080"]
+
+  notification-api:
+    <<: *service
+    build: { context: ., args: { PROJECT: Notification.Api } }
+    ports: ["5004:8080"]
+    depends_on:
+      <<: *infra
+      mailpit: { condition: service_healthy }
+
+  gateway:
+    <<: *service
+    build: { context: ., args: { PROJECT: Gateway } }
+    ports: ["8000:8080"]
+    depends_on:
+      restaurant-api: { condition: service_healthy }
+      order-api: { condition: service_healthy }
+
+volumes:
+  pgdata:
